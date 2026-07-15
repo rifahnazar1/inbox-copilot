@@ -1,0 +1,472 @@
+{
+  "name": "Inbox Copilot — Main Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [{ "mode": "everyMinute" }]
+        },
+        "filters": {
+          "labelIds": ["INBOX"],
+          "q": "is:unread -label:processed-by-copilot"
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Gmail Trigger",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 300],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "CONFIGURE_ME",
+          "name": "Gmail — Support Inbox"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const email = $input.first().json;\n\nfunction generateTicketId() {\n  const ts = Date.now().toString(36).toUpperCase();\n  const rand = Math.random().toString(36).substring(2, 6).toUpperCase();\n  return `TKT-${ts}-${rand}`;\n}\n\nfunction extractPlainText(htmlOrText) {\n  if (!htmlOrText) return '';\n  if (!htmlOrText.includes('<')) return htmlOrText.trim();\n  return htmlOrText\n    .replace(/<style[^>]*>[\\s\\S]*?<\\/style>/gi, '')\n    .replace(/<[^>]+>/g, ' ')\n    .replace(/&nbsp;/g, ' ')\n    .replace(/&amp;/g, '&')\n    .replace(/\\s+/g, ' ')\n    .trim();\n}\n\nconst plainBody = extractPlainText(email.textPlain || email.snippet || '');\nconst fromEmail = email.from?.value?.[0]?.address || '';\nconst fromName = email.from?.value?.[0]?.name || '';\n\nreturn [{\n  json: {\n    ticket_id: generateTicketId(),\n    message_id: email.id,\n    thread_id: email.threadId,\n    from_email: fromEmail,\n    from_name: fromName,\n    subject: email.subject || '(no subject)',\n    email_body: plainBody,\n    received_at: new Date().toISOString(),\n  },\n}];"
+      },
+      "id": "a1b2c3d4-0002-4000-8000-000000000002",
+      "name": "Normalize Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-sonnet-4-20250514\",\n  \"max_tokens\": 1024,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"You are a support ticket classifier. Analyze this email and return ONLY valid JSON (no markdown):\\n\\n{\\n  \\\"category\\\": \\\"billing|product|bug|account|spam|other\\\",\\n  \\\"subcategory\\\": \\\"short label\\\",\\n  \\\"priority\\\": \\\"P1|P2|P3|P4\\\",\\n  \\\"sentiment_score\\\": -1.0 to 1.0,\\n  \\\"sentiment_label\\\": \\\"angry|frustrated|neutral|positive\\\",\\n  \\\"confidence\\\": 0.0 to 1.0,\\n  \\\"escalation_required\\\": true|false,\\n  \\\"escalation_reason\\\": \\\"string or null\\\",\\n  \\\"customer_name\\\": \\\"name or null\\\",\\n  \\\"summary\\\": \\\"one sentence\\\",\\n  \\\"keywords\\\": [\\\"terms\\\"]\\n}\\n\\nEscalate if: sentiment < -0.6, legal/chargeback/fraud/GDPR keywords, refund > $50, confidence < 0.5.\\n\\nFrom: {{ $json.from_email }}\\nSubject: {{ $json.subject }}\\nBody:\\n{{ $json.email_body }}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0003-4000-8000-000000000003",
+      "name": "AI Classifier (Claude)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "CONFIGURE_ME",
+          "name": "Anthropic API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const prev = $('Normalize Email').first().json;\nconst raw = $input.first().json;\nconst text = raw.content?.[0]?.text || '';\n\nfunction extractJSON(str) {\n  const cleaned = str.replace(/```json\\s*/gi, '').replace(/```/g, '').trim();\n  try { return JSON.parse(cleaned); }\n  catch {\n    const m = cleaned.match(/\\{[\\s\\S]*\\}/);\n    return m ? JSON.parse(m[0]) : null;\n  }\n}\n\nlet classification;\ntry {\n  classification = extractJSON(text);\n} catch {\n  classification = {\n    category: 'other',\n    priority: 'P3',\n    sentiment_score: 0,\n    sentiment_label: 'neutral',\n    confidence: 0,\n    escalation_required: true,\n    escalation_reason: 'AI parse failure',\n    summary: 'Requires manual review',\n    keywords: [],\n  };\n}\n\nreturn [{\n  json: {\n    ...prev,\n    classification,\n    classifier_raw: text,\n  },\n}];"
+      },
+      "id": "a1b2c3d4-0004-4000-8000-000000000004",
+      "name": "Parse Classification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": false },
+          "conditions": [
+            {
+              "id": "spam-check",
+              "leftValue": "={{ $json.classification.category }}",
+              "rightValue": "spam",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "a1b2c3d4-0005-4000-8000-000000000005",
+      "name": "Is Spam?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [880, 300]
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{ $json.message_id }}",
+        "labelIds": ["Label_SPAM"]
+      },
+      "id": "a1b2c3d4-0006-4000-8000-000000000006",
+      "name": "Label as Spam",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1100, 140],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "CONFIGURE_ME",
+          "name": "Gmail — Support Inbox"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const fs = require('fs');\nconst path = '/import/knowledge-base/faq.json';\nlet faq;\ntry {\n  faq = JSON.parse(fs.readFileSync(path, 'utf8'));\n} catch {\n  faq = { categories: {}, escalation_rules: { always_escalate: [] } };\n}\n\nconst data = $input.first().json;\nconst classification = data.classification;\n\nfunction tokenize(text) {\n  return (text || '').toLowerCase().replace(/[^a-z0-9\\s]/g, ' ').split(/\\s+/).filter(w => w.length > 2);\n}\n\nfunction scoreArticle(article, queryTokens) {\n  let score = 0;\n  const allTokens = [\n    ...tokenize(article.title),\n    ...(article.keywords || []).flatMap(k => tokenize(k)),\n  ];\n  for (const qt of queryTokens) {\n    if (allTokens.includes(qt)) score += 2;\n  }\n  return score;\n}\n\nconst queryTokens = [\n  ...tokenize(classification.summary),\n  ...(classification.keywords || []).flatMap(k => tokenize(k)),\n];\n\nconst allArticles = [];\nfor (const [catKey, catData] of Object.entries(faq.categories)) {\n  for (const article of catData.articles) {\n    allArticles.push({\n      ...article,\n      category: catKey,\n      relevance_score: scoreArticle(article, queryTokens),\n    });\n  }\n}\n\nconst ranked = allArticles.sort((a, b) => b.relevance_score - a.relevance_score).slice(0, 3);\nconst retrieved = ranked.map(a => ({\n  id: a.id, title: a.title, answer: a.answer, relevance_score: a.relevance_score, escalate_if: a.escalate_if,\n}));\n\nconst kb_escalation_trigger = ranked.some(a =>\n  (a.escalate_if || []).some(t => data.email_body.toLowerCase().includes(t.toLowerCase()))\n);\n\nreturn [{\n  json: {\n    ...data,\n    faq,\n    retrieved_articles: retrieved,\n    retrieved_articles_text: retrieved.map(a => `### ${a.id}: ${a.title}\\n${a.answer}`).join('\\n\\n'),\n    kb_escalation_trigger,\n  },\n}];"
+      },
+      "id": "a1b2c3d4-0007-4000-8000-000000000007",
+      "name": "Retrieve FAQ Articles",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1100, 460]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-sonnet-4-20250514\",\n  \"max_tokens\": 1500,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"You are a senior support agent. Draft a reply using ONLY the FAQ articles below. Return ONLY valid JSON:\\n\\n{\\n  \\\"reply_subject\\\": \\\"Re: ...\\\",\\n  \\\"reply_body\\\": \\\"full reply\\\",\\n  \\\"confidence\\\": 0.0-1.0,\\n  \\\"confidence_reason\\\": \\\"why\\\",\\n  \\\"articles_used\\\": [\\\"id\\\"],\\n  \\\"suggested_internal_note\\\": \\\"team note\\\",\\n  \\\"requires_human_review\\\": true|false\\n}\\n\\nRules: max 200 words, empathetic tone, never invent policies. Set requires_human_review:true if confidence < 0.5.\\n\\nCustomer: {{ $json.from_name || $json.from_email }}\\nCategory: {{ $json.classification.category }} | Priority: {{ $json.classification.priority }}\\nSentiment: {{ $json.classification.sentiment_label }}\\nSubject: {{ $json.subject }}\\nBody: {{ $json.email_body }}\\n\\nFAQ Articles:\\n{{ $json.retrieved_articles_text }}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0008-4000-8000-000000000008",
+      "name": "AI Reply Drafter (Claude)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1320, 460],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "CONFIGURE_ME",
+          "name": "Anthropic API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const prev = $('Retrieve FAQ Articles').first().json;\nconst raw = $input.first().json;\nconst text = raw.content?.[0]?.text || '';\n\nfunction extractJSON(str) {\n  const cleaned = str.replace(/```json\\s*/gi, '').replace(/```/g, '').trim();\n  try { return JSON.parse(cleaned); }\n  catch {\n    const m = cleaned.match(/\\{[\\s\\S]*\\}/);\n    return m ? JSON.parse(m[0]) : null;\n  }\n}\n\nlet draft;\ntry {\n  draft = extractJSON(text);\n} catch {\n  draft = {\n    reply_subject: `Re: ${prev.subject}`,\n    reply_body: 'Thank you for reaching out. A support agent will review your message and respond shortly.',\n    confidence: 0.1,\n    confidence_reason: 'Parse failure',\n    requires_human_review: true,\n    articles_used: [],\n    suggested_internal_note: 'AI drafter failed — manual reply needed',\n  };\n}\n\nreturn [{ json: { ...prev, draft, drafter_raw: text } }];"
+      },
+      "id": "a1b2c3d4-0009-4000-8000-000000000009",
+      "name": "Parse Draft Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1540, 460]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const data = $input.first().json;\nconst c = data.classification;\nconst d = data.draft;\nconst faq = data.faq;\n\nconst THRESHOLDS = { auto_draft: 0.75, escalate_below: 0.50, sentiment: -0.6 };\n\nlet route = 'draft_for_approval';\nlet route_reason = '';\n\nif (c.escalation_required) {\n  route = 'escalate';\n  route_reason = c.escalation_reason || 'Classifier escalation';\n} else if (c.sentiment_score < THRESHOLDS.sentiment) {\n  route = 'escalate';\n  route_reason = `Negative sentiment (${c.sentiment_score})`;\n} else if (data.kb_escalation_trigger) {\n  route = 'escalate';\n  route_reason = 'KB escalation trigger';\n} else if (d.requires_human_review || d.confidence < THRESHOLDS.escalate_below) {\n  route = 'escalate';\n  route_reason = `Low confidence (${d.confidence})`;\n} else {\n  route = 'draft_for_approval';\n  route_reason = `Confidence ${d.confidence} — ready for approval`;\n}\n\nconst bodyLower = data.email_body.toLowerCase();\nfor (const trigger of (faq?.escalation_rules?.always_escalate || [])) {\n  if (bodyLower.includes(trigger.toLowerCase())) {\n    route = 'escalate';\n    route_reason = `Hard rule: ${trigger}`;\n    break;\n  }\n}\n\nreturn [{ json: { ...data, route, route_reason, processed_at: new Date().toISOString() } }];"
+      },
+      "id": "a1b2c3d4-0010-4000-8000-000000000010",
+      "name": "Route Decision Engine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1760, 460]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": { "caseSensitive": false },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "escalate",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "Escalate"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": false },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "draft_for_approval",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "Draft Approval"
+            }
+          ]
+        },
+        "options": { "fallbackOutput": "extra" }
+      },
+      "id": "a1b2c3d4-0011-4000-8000-000000000011",
+      "name": "Route Switch",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [1980, 460]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#support-escalations"
+        },
+        "text": "=🚨 *Escalation Required* — `{{ $json.ticket_id }}`\n\n*From:* {{ $json.from_name || $json.from_email }}\n*Subject:* {{ $json.subject }}\n*Category:* {{ $json.classification.category }} | *Priority:* {{ $json.classification.priority }}\n*Sentiment:* {{ $json.classification.sentiment_label }} ({{ $json.classification.sentiment_score }})\n*Reason:* {{ $json.route_reason }}\n\n*Summary:* {{ $json.classification.summary }}\n\n*Original message:*\n> {{ $json.email_body.substring(0, 500) }}\n\n*Draft reply (if available):*\n{{ $json.draft?.reply_body || '_No draft — manual reply required_' }}\n\n*Internal note:* {{ $json.draft?.suggested_internal_note || 'N/A' }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": true
+        }
+      },
+      "id": "a1b2c3d4-0012-4000-8000-000000000012",
+      "name": "Slack — Escalation Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [2220, 300],
+      "credentials": {
+        "slackApi": {
+          "id": "CONFIGURE_ME",
+          "name": "Slack Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#support-triage"
+        },
+        "text": "=✉️ *Draft Ready for Approval* — `{{ $json.ticket_id }}`\n\n*From:* {{ $json.from_name || $json.from_email }}\n*Subject:* {{ $json.subject }}\n*Category:* {{ $json.classification.category }} | *Confidence:* {{ $json.draft.confidence }}\n*Route reason:* {{ $json.route_reason }}\n\n*── Proposed Reply ──*\n*Subject:* {{ $json.draft.reply_subject }}\n{{ $json.draft.reply_body }}\n\n*── Actions ──*\n✅ Approve & Send: react with :white_check_mark:\n✏️ Edit needed: react with :pencil2:\n🚨 Escalate: react with :rotating_light:\n\n*Articles used:* {{ $json.draft.articles_used?.join(', ') || 'none' }}\n*Internal note:* {{ $json.draft.suggested_internal_note }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": true
+        }
+      },
+      "id": "a1b2c3d4-0013-4000-8000-000000000013",
+      "name": "Slack — Draft for Approval",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [2220, 560],
+      "credentials": {
+        "slackApi": {
+          "id": "CONFIGURE_ME",
+          "name": "Slack Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.GOOGLE_SHEETS_ID }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Ticket Log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "ticket_id": "={{ $json.ticket_id }}",
+            "received_at": "={{ $json.received_at }}",
+            "processed_at": "={{ $json.processed_at }}",
+            "from_email": "={{ $json.from_email }}",
+            "from_name": "={{ $json.from_name }}",
+            "subject": "={{ $json.subject }}",
+            "category": "={{ $json.classification.category }}",
+            "priority": "={{ $json.classification.priority }}",
+            "sentiment_score": "={{ $json.classification.sentiment_score }}",
+            "sentiment_label": "={{ $json.classification.sentiment_label }}",
+            "confidence": "={{ $json.draft?.confidence || $json.classification.confidence }}",
+            "route": "={{ $json.route }}",
+            "route_reason": "={{ $json.route_reason }}",
+            "escalation_required": "={{ $json.classification.escalation_required }}",
+            "articles_used": "={{ ($json.draft?.articles_used || []).join(', ') }}",
+            "draft_reply": "={{ $json.draft?.reply_body || '' }}",
+            "status": "={{ $json.route === 'escalate' ? 'escalated' : 'pending_approval' }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0014-4000-8000-000000000014",
+      "name": "Log to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [2440, 460],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "CONFIGURE_ME",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{ $('Normalize Email').item.json.message_id }}",
+        "labelIds": ["Label_PROCESSED"]
+      },
+      "id": "a1b2c3d4-0015-4000-8000-000000000015",
+      "name": "Mark Email Processed",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [2660, 460],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "CONFIGURE_ME",
+          "name": "Gmail — Support Inbox"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.GOOGLE_SHEETS_ID }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Ticket Log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "ticket_id": "={{ $json.ticket_id }}",
+            "received_at": "={{ $json.received_at }}",
+            "processed_at": "={{ $json.processed_at || $now.toISO() }}",
+            "from_email": "={{ $json.from_email }}",
+            "subject": "={{ $json.subject }}",
+            "category": "spam",
+            "route": "dismiss",
+            "route_reason": "Classified as spam",
+            "status": "dismissed"
+          }
+        }
+      },
+      "id": "a1b2c3d4-0016-4000-8000-000000000016",
+      "name": "Log Spam to Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1320, 140],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "CONFIGURE_ME",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## Inbox Copilot — Main Pipeline\n\n**Flow:** Gmail → Classify → FAQ Retrieval → Draft Reply → Route → Slack + Sheets\n\n**Routes:**\n- `draft_for_approval` → #support-triage\n- `escalate` → #support-escalations\n- `spam` → label + dismiss\n\n**Before activating:**\n1. Configure all credentials (Gmail, Anthropic, Slack, Sheets)\n2. Create Gmail labels: `processed-by-copilot`, `spam-copilot`\n3. Create Google Sheet with Ticket Log tab\n4. Set env vars: GOOGLE_SHEETS_ID",
+        "height": 340,
+        "width": 420,
+        "color": 4
+      },
+      "id": "a1b2c3d4-0100-4000-8000-000000000100",
+      "name": "Sticky Note — Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-40, 40]
+    },
+    {
+      "parameters": {
+        "content": "## AI Layer\n\nTwo Claude calls per ticket:\n1. **Classifier** — category, sentiment, priority, escalation\n2. **Drafter** — reply using retrieved FAQ only\n\nConfidence routing:\n- ≥ 0.75 → draft for approval\n- < 0.50 → escalate\n- Sentiment < -0.6 → escalate",
+        "height": 260,
+        "width": 340,
+        "color": 6
+      },
+      "id": "a1b2c3d4-0101-4000-8000-000000000101",
+      "name": "Sticky Note — AI",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [420, 40]
+    }
+  ],
+  "connections": {
+    "Gmail Trigger": {
+      "main": [[{ "node": "Normalize Email", "type": "main", "index": 0 }]]
+    },
+    "Normalize Email": {
+      "main": [[{ "node": "AI Classifier (Claude)", "type": "main", "index": 0 }]]
+    },
+    "AI Classifier (Claude)": {
+      "main": [[{ "node": "Parse Classification", "type": "main", "index": 0 }]]
+    },
+    "Parse Classification": {
+      "main": [[{ "node": "Is Spam?", "type": "main", "index": 0 }]]
+    },
+    "Is Spam?": {
+      "main": [
+        [{ "node": "Label as Spam", "type": "main", "index": 0 }],
+        [{ "node": "Retrieve FAQ Articles", "type": "main", "index": 0 }]
+      ]
+    },
+    "Label as Spam": {
+      "main": [[{ "node": "Log Spam to Sheets", "type": "main", "index": 0 }]]
+    },
+    "Retrieve FAQ Articles": {
+      "main": [[{ "node": "AI Reply Drafter (Claude)", "type": "main", "index": 0 }]]
+    },
+    "AI Reply Drafter (Claude)": {
+      "main": [[{ "node": "Parse Draft Reply", "type": "main", "index": 0 }]]
+    },
+    "Parse Draft Reply": {
+      "main": [[{ "node": "Route Decision Engine", "type": "main", "index": 0 }]]
+    },
+    "Route Decision Engine": {
+      "main": [[{ "node": "Route Switch", "type": "main", "index": 0 }]]
+    },
+    "Route Switch": {
+      "main": [
+        [{ "node": "Slack — Escalation Alert", "type": "main", "index": 0 }],
+        [{ "node": "Slack — Draft for Approval", "type": "main", "index": 0 }]
+      ]
+    },
+    "Slack — Escalation Alert": {
+      "main": [[{ "node": "Log to Google Sheets", "type": "main", "index": 0 }]]
+    },
+    "Slack — Draft for Approval": {
+      "main": [[{ "node": "Log to Google Sheets", "type": "main", "index": 0 }]]
+    },
+    "Log to Google Sheets": {
+      "main": [[{ "node": "Mark Email Processed", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "pinData": {},
+  "tags": [
+    { "name": "inbox-copilot" },
+    { "name": "ai-support" },
+    { "name": "production" }
+  ]
+}
