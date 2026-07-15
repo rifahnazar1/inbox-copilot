@@ -116,17 +116,6 @@ node scripts/simulate-pipeline.js
 
 ---
 
-## Metrics You Can Report
-
-After running demo scenarios, cite these in interviews:
-
-- **Auto-draft rate:** % of tickets that get a draft without escalation
-- **Escalation rate:** % routed to human agents
-- **Avg confidence score:** Quality signal for draft accuracy
-- **Time-to-first-draft:** Seconds from email arrival to Slack notification
-- **Cost per ticket:** ~$0.02–0.05 (2 Claude API calls per ticket)
-
----
 
 ## Tech Stack
 
