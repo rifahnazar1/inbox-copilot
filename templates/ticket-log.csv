@@ -1,0 +1,3 @@
+ticket_id,received_at,processed_at,from_email,from_name,subject,category,priority,sentiment_score,sentiment_label,confidence,route,route_reason,escalation_required,articles_used,draft_reply,status,resolved_at,resolved_by
+TKT-EXAMPLE-001,2026-07-15T10:00:00Z,2026-07-15T10:00:45Z,sarah.chen@startup.io,Sarah Chen,How do I invite my team?,product,P3,0.4,positive,0.92,draft_for_approval,High confidence — ready for approval,false,prod-001,"Hi Sarah, You can invite team members from Settings → Team → Invite Members...",pending_approval,,
+TKT-EXAMPLE-002,2026-07-15T10:05:00Z,2026-07-15T10:05:38Z,marcus.williams@corp.com,Marcus Williams,REFUND NOW - charged twice,billing,P2,-0.8,angry,0.3,escalate,Hard rule: chargeback,true,bill-001,,escalated,,
