@@ -1,0 +1,124 @@
+{
+  "company": "Acme SaaS",
+  "product": "Acme Project Manager",
+  "last_updated": "2026-07-15",
+  "categories": {
+    "billing": {
+      "label": "Billing & Subscriptions",
+      "articles": [
+        {
+          "id": "bill-001",
+          "title": "How do I cancel my subscription?",
+          "keywords": ["cancel", "unsubscribe", "stop billing", "end subscription"],
+          "answer": "You can cancel anytime from Settings → Billing → Cancel Plan. Your access continues until the end of your current billing period. No partial refunds for unused time on monthly plans. Annual plans may be eligible for prorated refund within 14 days of purchase — contact support with your invoice number.",
+          "escalate_if": ["refund request over $100", "charge dispute", "double charged"]
+        },
+        {
+          "id": "bill-002",
+          "title": "What payment methods do you accept?",
+          "keywords": ["payment", "credit card", "invoice", "pay", "billing method"],
+          "answer": "We accept Visa, Mastercard, Amex, and PayPal. Enterprise customers (10+ seats) can request invoice billing with NET-30 terms. Update your payment method at Settings → Billing → Payment Method.",
+          "escalate_if": ["failed payment blocking access", "invoice not received"]
+        },
+        {
+          "id": "bill-003",
+          "title": "How do I get a receipt or invoice?",
+          "keywords": ["receipt", "invoice", "tax", "billing history", "download invoice"],
+          "answer": "All invoices are available at Settings → Billing → Invoice History. Click any invoice to download a PDF. For tax/VAT details, add your company info under Settings → Organization → Billing Details before your next charge.",
+          "escalate_if": ["custom PO required", "government procurement"]
+        }
+      ]
+    },
+    "product": {
+      "label": "Product & Features",
+      "articles": [
+        {
+          "id": "prod-001",
+          "title": "How do I invite team members?",
+          "keywords": ["invite", "team", "add user", "collaborator", "seat"],
+          "answer": "Go to Settings → Team → Invite Members. Enter their email and choose a role (Admin, Member, Viewer). They'll receive an invite link valid for 7 days. Each paid seat covers one active member.",
+          "escalate_if": []
+        },
+        {
+          "id": "prod-002",
+          "title": "What integrations are supported?",
+          "keywords": ["integration", "connect", "slack", "jira", "github", "zapier"],
+          "answer": "Native integrations: Slack, Jira, GitHub, Google Drive, and Microsoft Teams. Zapier and Make.com connectors are available on Pro plans and above. See our Integrations page for setup guides.",
+          "escalate_if": ["custom API integration request", "enterprise SSO"]
+        },
+        {
+          "id": "prod-003",
+          "title": "How do I export my data?",
+          "keywords": ["export", "download", "backup", "data portability", "csv"],
+          "answer": "Export projects and tasks as CSV or JSON from Settings → Data → Export. Full account export (GDPR request) is processed within 30 days — submit via Settings → Privacy → Request Data Export.",
+          "escalate_if": ["legal/compliance deadline", "account deletion with active subscription"]
+        }
+      ]
+    },
+    "bug": {
+      "label": "Technical Issues & Bugs",
+      "articles": [
+        {
+          "id": "bug-001",
+          "title": "The app won't load / blank screen",
+          "keywords": ["blank", "white screen", "not loading", "crash", "spinning"],
+          "answer": "Try these steps: 1) Hard refresh (Cmd+Shift+R / Ctrl+Shift+R), 2) Clear browser cache, 3) Disable browser extensions, 4) Try incognito mode. We support Chrome, Firefox, Safari, and Edge (latest 2 versions). If the issue persists, reply with your browser version and a screenshot.",
+          "escalate_if": ["affects entire team", "data loss reported", "issue persists after troubleshooting"]
+        },
+        {
+          "id": "bug-002",
+          "title": "Login / password reset not working",
+          "keywords": ["login", "password", "reset", "locked out", "2fa", "mfa"],
+          "answer": "Reset your password at app.acmesaas.com/forgot-password. Reset links expire after 1 hour. If you use SSO (Google/Microsoft), reset through your identity provider. For 2FA lockout, contact support with your account email — we'll verify identity and reset within 24 hours.",
+          "escalate_if": ["account takeover suspected", "SSO misconfiguration for enterprise"]
+        },
+        {
+          "id": "bug-003",
+          "title": "Sync issues between devices",
+          "keywords": ["sync", "outdated", "not updating", "stale data", "mobile"],
+          "answer": "Ensure you're on the latest app version (check Settings → About). Sync runs every 30 seconds when online. Force sync: pull down on mobile or click the sync icon on desktop. Offline changes sync when you reconnect.",
+          "escalate_if": ["data conflict / lost edits", "enterprise on-prem sync"]
+        }
+      ]
+    },
+    "account": {
+      "label": "Account Management",
+      "articles": [
+        {
+          "id": "acct-001",
+          "title": "How do I change my email address?",
+          "keywords": ["change email", "update email", "wrong email"],
+          "answer": "Go to Settings → Profile → Email. You'll receive a confirmation link at the new address. SSO-managed accounts must update email through your organization's admin.",
+          "escalate_if": ["account ownership dispute"]
+        },
+        {
+          "id": "acct-002",
+          "title": "How do I delete my account?",
+          "keywords": ["delete account", "close account", "remove data", "gdpr"],
+          "answer": "Settings → Privacy → Delete Account. This is irreversible after 14-day grace period. Active subscriptions must be cancelled first. Team owners must transfer ownership or delete the organization before personal deletion.",
+          "escalate_if": ["legal hold", "active enterprise contract"]
+        }
+      ]
+    }
+  },
+  "escalation_rules": {
+    "always_escalate": [
+      "legal threat",
+      "lawyer",
+      "chargeback",
+      "fraud",
+      "data breach",
+      "gdpr complaint",
+      "harassment",
+      "refund over $200"
+    ],
+    "sentiment_escalate_below": -0.6,
+    "confidence_draft_below": 0.50
+  },
+  "response_guidelines": {
+    "tone": "professional, empathetic, concise",
+    "max_length_words": 200,
+    "always_include": ["greeting with customer name if available", "clear next step", "offer to help further"],
+    "never_include": ["blame the customer", "share internal jargon", "promise refunds without approval"]
+  }
+}
