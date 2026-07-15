@@ -1,0 +1,99 @@
+{
+  "name": "Inbox Copilot — Manual Test Runner",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "b1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const scenarios = [\n  {\n    ticket_id: 'TKT-TEST-001',\n    from_email: 'sarah.chen@startup.io',\n    from_name: 'Sarah Chen',\n    subject: 'How do I invite my team?',\n    email_body: 'Hi, I just signed up for the Pro plan and want to add my 3 co-founders. Where do I do that? Thanks, Sarah',\n    received_at: new Date().toISOString(),\n    scenario: 'product-high-confidence',\n  },\n  {\n    ticket_id: 'TKT-TEST-002',\n    from_email: 'marcus.williams@corp.com',\n    from_name: 'Marcus Williams',\n    subject: 'REFUND NOW - charged twice',\n    email_body: 'I was charged $299 TWICE this month. I want a full refund immediately or I am filing a chargeback.',\n    received_at: new Date().toISOString(),\n    scenario: 'billing-escalation',\n  },\n  {\n    ticket_id: 'TKT-TEST-003',\n    from_email: 'angry.user@gmail.com',\n    from_name: 'Angry User',\n    subject: 'WORST SERVICE EVER',\n    email_body: 'I have been waiting 3 DAYS for help. I want to speak to a manager NOW. I am contacting my lawyer.',\n    received_at: new Date().toISOString(),\n    scenario: 'sentiment-escalation',\n  },\n];\n\nreturn scenarios.map(s => ({ json: s }));"
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000002",
+      "name": "Load Demo Scenarios",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-sonnet-4-20250514\",\n  \"max_tokens\": 1024,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"Classify this support email. Return ONLY JSON: {category, priority, sentiment_score, sentiment_label, confidence, escalation_required, escalation_reason, summary, keywords}\\n\\nFrom: {{ $json.from_email }}\\nSubject: {{ $json.subject }}\\nBody: {{ $json.email_body }}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "b1b2c3d4-0003-4000-8000-000000000003",
+      "name": "Classify (Test)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "CONFIGURE_ME",
+          "name": "Anthropic API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const prev = $('Load Demo Scenarios').item.json;\nconst raw = $input.item.json;\nconst text = raw.content?.[0]?.text || '';\n\nfunction extractJSON(str) {\n  const cleaned = str.replace(/```json\\s*/gi, '').replace(/```/g, '').trim();\n  try { return JSON.parse(cleaned); }\n  catch { const m = cleaned.match(/\\{[\\s\\S]*\\}/); return m ? JSON.parse(m[0]) : {}; }\n}\n\nconst classification = extractJSON(text);\n\nreturn {\n  json: {\n    ...prev,\n    classification,\n    test_passed: classification.category ? true : false,\n  },\n};"
+      },
+      "id": "b1b2c3d4-0004-4000-8000-000000000004",
+      "name": "Show Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 300]
+    },
+    {
+      "parameters": {
+        "content": "## Manual Test Runner\n\nRun this workflow to test the AI classifier against 3 demo scenarios without needing Gmail connected.\n\n**Scenarios:**\n1. Product question (should: high confidence)\n2. Billing refund (should: escalate)\n3. Angry customer (should: escalate)\n\nCheck output for `classification` and `test_passed` fields.",
+        "height": 240,
+        "width": 380,
+        "color": 3
+      },
+      "id": "b1b2c3d4-0100-4000-8000-000000000100",
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [0, 60]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [[{ "node": "Load Demo Scenarios", "type": "main", "index": 0 }]]
+    },
+    "Load Demo Scenarios": {
+      "main": [[{ "node": "Classify (Test)", "type": "main", "index": 0 }]]
+    },
+    "Classify (Test)": {
+      "main": [[{ "node": "Show Results", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    { "name": "inbox-copilot" },
+    { "name": "testing" }
+  ]
+}

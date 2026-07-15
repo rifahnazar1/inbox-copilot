@@ -1,0 +1,182 @@
+{
+  "name": "Inbox Copilot — Slack Approval Handler",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "slack-approval",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "c1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Slack Reaction Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 300],
+      "webhookId": "slack-approval-webhook"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\n\nconst event = body.event || body;\nconst reaction = event.reaction || '';\nconst messageTs = event.item?.ts || '';\nconst channel = event.item?.channel || '';\n\nlet action = 'unknown';\nif (reaction === 'white_check_mark') action = 'approve';\nelse if (reaction === 'pencil2') action = 'edit';\nelse if (reaction === 'rotating_light') action = 'escalate';\n\nreturn [{\n  json: {\n    action,\n    reaction,\n    message_ts: messageTs,\n    channel,\n    received_at: new Date().toISOString(),\n    raw_event: event,\n  },\n}];"
+      },
+      "id": "c1b2c3d4-0002-4000-8000-000000000002",
+      "name": "Parse Slack Reaction",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "approve",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "Approve"
+            },
+            {
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "escalate",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "Escalate"
+            }
+          ]
+        },
+        "options": { "fallbackOutput": "extra" }
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000003",
+      "name": "Action Router",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "operation": "reply",
+        "messageId": "={{ $json.ticket_message_id }}",
+        "message": "={{ $json.approved_reply_body }}",
+        "options": {
+          "replyToSenderOnly": true
+        }
+      },
+      "id": "c1b2c3d4-0004-4000-8000-000000000004",
+      "name": "Send Approved Reply (Gmail)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [700, 200],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "CONFIGURE_ME",
+          "name": "Gmail — Support Inbox"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.GOOGLE_SHEETS_ID }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Ticket Log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "={{ $json.action === 'approve' ? 'replied' : $json.action === 'escalate' ? 'escalated' : 'needs_edit' }}",
+            "resolved_at": "={{ $now.toISO() }}",
+            "resolved_by": "={{ $json.resolved_by || 'slack-reaction' }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "c1b2c3d4-0005-4000-8000-000000000005",
+      "name": "Update Ticket Status",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [700, 400],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "CONFIGURE_ME",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"ok\": true, \"action\": \"{{ $json.action }}\" }",
+        "options": {}
+      },
+      "id": "c1b2c3d4-0006-4000-8000-000000000006",
+      "name": "Respond OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [920, 300]
+    },
+    {
+      "parameters": {
+        "content": "## Slack Approval Handler\n\nListens for emoji reactions on draft messages in #support-triage:\n\n| Reaction | Action |\n|----------|--------|\n| ✅ `:white_check_mark:` | Send approved reply via Gmail |\n| ✏️ `:pencil2:` | Mark as needs_edit |\n| 🚨 `:rotating_light:` | Escalate to #support-escalations |\n\n**Setup:**\n1. Enable Slack Events API\n2. Point reaction_added events to this webhook URL\n3. Subscribe to `reaction_added` event",
+        "height": 300,
+        "width": 400,
+        "color": 5
+      },
+      "id": "c1b2c3d4-0100-4000-8000-000000000100",
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-20, 60]
+    }
+  ],
+  "connections": {
+    "Slack Reaction Webhook": {
+      "main": [[{ "node": "Parse Slack Reaction", "type": "main", "index": 0 }]]
+    },
+    "Parse Slack Reaction": {
+      "main": [[{ "node": "Action Router", "type": "main", "index": 0 }]]
+    },
+    "Action Router": {
+      "main": [
+        [{ "node": "Send Approved Reply (Gmail)", "type": "main", "index": 0 }],
+        [{ "node": "Update Ticket Status", "type": "main", "index": 0 }]
+      ]
+    },
+    "Send Approved Reply (Gmail)": {
+      "main": [[{ "node": "Update Ticket Status", "type": "main", "index": 0 }]]
+    },
+    "Update Ticket Status": {
+      "main": [[{ "node": "Respond OK", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    { "name": "inbox-copilot" },
+    { "name": "slack" },
+    { "name": "approval" }
+  ]
+}
